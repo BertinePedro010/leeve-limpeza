@@ -147,6 +147,28 @@ export const userCreateSchema = z.object({ name: z.string().min(2), email: z.str
 export const userUpdateSchema = z.object({ name: z.string().min(2), role: userRoleEnum, active: z.boolean(), branchIds: z.array(z.string().uuid()).default([]), allowedModules: z.array(moduleNameEnum).default([]) });
 export const userResetPasswordSchema = z.object({ password: z.string().min(8) });
 
+// Same pattern as clientValidationError/employeeValidationError above - maps
+// the first failing field of userCreateSchema/userUpdateSchema to a specific,
+// actionable message instead of the generic "Usuario invalido.". The create
+// form gave no hint anywhere that the password needs 8+ characters (the
+// reset-password prompt even showed the wrong number, "minimo 6 caracteres"
+// - fixed separately in UsersView.tsx) - this was the single most likely
+// everyday trigger for an admin's "cadastro de usuario falhou" report.
+const userFieldMessages: Record<string, string> = {
+  name: "Informe o nome do usuario (minimo 2 caracteres).",
+  email: "Informe um e-mail valido.",
+  password: "A senha deve ter no minimo 8 caracteres.",
+  role: "Selecione um perfil valido.",
+};
+
+export function userValidationError(error: z.ZodError): { message: string; field?: string } {
+  const issue = error.issues[0];
+  const field = issue ? String(issue.path[0] ?? "") : "";
+  const message = userFieldMessages[field];
+  if (message) return { message, field };
+  return { message: issue ? issue.message : "Nao foi possivel validar o usuario." };
+}
+
 // Maps the first failing field of orderSchema to a specific, actionable
 // message instead of a generic "OS invalida." - the frontend uses the
 // returned field name to scroll to and highlight the exact control that

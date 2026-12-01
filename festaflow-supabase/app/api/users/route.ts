@@ -1,6 +1,7 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth, requireGlobalAdmin, AuthzError, handleAuthzError } from "@/lib/authz";
-import { userCreateSchema } from "@/lib/validators";
+import { userCreateSchema, userValidationError } from "@/lib/validators";
 import { fail, ok, serialize } from "@/lib/json";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
     const auth = await requireAuth();
     await requireGlobalAdmin(auth);
     const parsed = userCreateSchema.safeParse(await request.json());
-    if (!parsed.success) return fail("Usuario invalido.", 422);
+    if (!parsed.success) { const { message, field } = userValidationError(parsed.error); return fail(message, 422, field); }
     const { name, email, password, role, branchIds, allowedModules } = parsed.data;
 
     if (branchIds.length > 0) {
@@ -61,6 +62,18 @@ export async function POST(request: Request) {
       throw dbError;
     }
   } catch (error) {
+    // Same pattern as app/api/branches/route.ts: a Profile.create() unique
+    // violation on email only happens when a Profile row with that email
+    // already exists (active or soft-deleted) without a matching
+    // auth.users row anymore - e.g. an auth user deleted by hand outside
+    // this API. Surfacing this specifically (instead of the generic 500
+    // from handleAuthzError) is what lets an admin recognize "este e-mail
+    // ja tem um cadastro" instead of a dead end with no explanation; the
+    // just-created auth.users row for THIS attempt was already rolled back
+    // above before this error reached here.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return fail("Ja existe uma conta com este e-mail. Se for um usuario desativado, edite-o em vez de criar um novo.", 409, "email");
+    }
     return handleAuthzError(error);
   }
 }

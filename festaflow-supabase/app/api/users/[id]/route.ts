@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireAuth, requireGlobalAdmin, AuthzError, handleAuthzError } from "@/lib/authz";
-import { userUpdateSchema } from "@/lib/validators";
+import { userUpdateSchema, userValidationError } from "@/lib/validators";
 import { fail, ok, serialize } from "@/lib/json";
 
 const include = { branches: { select: { branchId: true } } };
@@ -13,7 +13,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     const existing = await prisma.profile.findUnique({ where: { id } });
     if (!existing) throw new AuthzError("Usuario nao encontrado.", 404);
     const parsed = userUpdateSchema.safeParse(await request.json());
-    if (!parsed.success) return fail("Usuario invalido.", 422);
+    if (!parsed.success) { const { message, field } = userValidationError(parsed.error); return fail(message, 422, field); }
     const { name, role, active, branchIds, allowedModules } = parsed.data;
 
     // Prevents an admin from locking themselves out of the admin panel by

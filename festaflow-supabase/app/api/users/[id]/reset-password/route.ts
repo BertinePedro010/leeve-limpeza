@@ -12,7 +12,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const existing = await prisma.profile.findUnique({ where: { id } });
     if (!existing) throw new AuthzError("Usuario nao encontrado.", 404);
     const parsed = userResetPasswordSchema.safeParse(await request.json());
-    if (!parsed.success) return fail("Senha invalida.", 422);
+    if (!parsed.success) return fail("A senha deve ter no minimo 8 caracteres.", 422, "password");
 
     const admin = createSupabaseAdminClient();
     const { error } = await admin.auth.admin.updateUserById(id, { password: parsed.data.password });

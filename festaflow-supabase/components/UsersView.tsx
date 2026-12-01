@@ -52,7 +52,7 @@ export default function UsersView() {
   }
 
   async function resetPassword(id: string) {
-    const password = prompt("Nova senha temporaria (minimo 6 caracteres):");
+    const password = prompt("Nova senha temporaria (minimo 8 caracteres):");
     if (!password) return;
     try { await api(`/api/users/${id}/reset-password`, { method: "POST", body: JSON.stringify({ password }) }); alert("Senha redefinida."); }
     catch (err) { alert(err instanceof Error ? err.message : "Erro ao redefinir senha."); }
@@ -80,7 +80,7 @@ export default function UsersView() {
         {editing
           ? <p className="grid gap-1 text-xs font-black uppercase text-slate-500">E-mail<span className="text-sm font-normal normal-case text-slate-800">{form.email}</span></p>
           : <Input label="E-mail" type="email" value={form.email} set={(v) => setForm({ ...form, email: v })} required />}
-        {!editing && <Input label="Senha temporaria" type="password" value={form.password} set={(v) => setForm({ ...form, password: v })} required />}
+        {!editing && <div><Input label="Senha temporaria" type="password" value={form.password} set={(v) => setForm({ ...form, password: v })} required /><p className="mt-1 text-[11px] font-normal normal-case text-slate-500">Minimo 8 caracteres.</p></div>}
         <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Perfil<select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="rounded-xl border p-3 text-sm normal-case">{ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
         <label className="flex items-center gap-2 text-sm font-bold text-slate-600"><input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Usuario ativo</label>
         <div className="rounded-2xl bg-slate-50 p-4"><h4 className="font-black">Filiais</h4><div className="mt-2 flex flex-wrap gap-3">{branches.map((b) => <label key={b.id} className="flex items-center gap-2 text-sm normal-case"><input type="checkbox" checked={form.branchIds.includes(b.id)} onChange={() => setForm({ ...form, branchIds: toggle(form.branchIds, b.id) })} />{b.name}</label>)}</div></div>
