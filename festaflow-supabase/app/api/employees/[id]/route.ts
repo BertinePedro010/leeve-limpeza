@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireAuth, requireModule, assertRecordBranchAccess, assertBranchAccess, handleAuthzError } from "@/lib/authz";
-import { employeeSchema } from "@/lib/validators";
+import { employeeSchema, employeeValidationError } from "@/lib/validators";
 import { fail, ok, serialize } from "@/lib/json";
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -11,7 +11,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     const existing = await prisma.employee.findUnique({ where: { id } });
     assertRecordBranchAccess(auth, existing, "Funcionario nao encontrado.");
     const parsed = employeeSchema.safeParse(await request.json());
-    if (!parsed.success) return fail("Funcionario invalido.", 422);
+    if (!parsed.success) { const { message, field } = employeeValidationError(parsed.error); return fail(message, 422, field); }
     const branchId = parsed.data.branchId ?? existing.branchId;
     if (branchId !== existing.branchId) assertBranchAccess(auth, branchId);
     const { branchId: _branchId, ...rest } = parsed.data;

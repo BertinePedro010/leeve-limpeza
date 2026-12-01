@@ -10,7 +10,26 @@ const emptyToUndefined = (v: unknown) => (v === "" ? undefined : v);
 // referencia is fully optional. CEP is optional - it only drives the autofill
 // lookup on the form.
 export const clientSchema = z.object({ branchId: z.string().uuid().optional(), name: z.string().min(2), email: z.preprocess(emptyToUndefined, z.string().email().optional().nullable()), phone: z.string().optional().nullable(), document: z.preprocess(emptyToUndefined, z.string().optional().nullable()), address: z.string().optional().nullable(), addressZip: z.string().optional().nullable(), addressStreet: z.string().min(2), addressNumber: z.string().min(1), addressNeighborhood: z.string().min(2), addressCity: z.string().min(2), addressState: z.string().length(2), addressReference: z.string().optional().nullable(), notes: z.string().optional().nullable() });
-export const employeeSchema = z.object({ branchId: z.string().uuid().optional(), name: z.string().min(2), role: z.string().min(2), phone: z.string().optional().nullable(), dailyRate: z.coerce.number().nonnegative(), paymentType: z.string().default("diaria"), notes: z.string().optional().nullable() });
+export const employeeSchema = z.object({ branchId: z.string().uuid().optional().nullable(), name: z.string().min(2), role: z.string().min(2), phone: z.string().optional().nullable(), dailyRate: z.coerce.number().nonnegative(), paymentType: z.string().default("diaria"), notes: z.string().optional().nullable() });
+
+// Same pattern as clientValidationError/orderValidationError above - maps the
+// first failing field of employeeSchema to a specific, actionable message
+// instead of the generic "Funcionario invalido.", which gave no indication of
+// which field (name/role/dailyRate/branchId) actually failed.
+const employeeFieldMessages: Record<string, string> = {
+  name: "Informe o nome do funcionario (minimo 2 caracteres).",
+  role: "Informe o cargo do funcionario (minimo 2 caracteres).",
+  dailyRate: "Informe um valor de diaria/salario valido (maior ou igual a R$ 0,00).",
+  branchId: "Filial invalida para este usuario.",
+};
+
+export function employeeValidationError(error: z.ZodError): { message: string; field?: string } {
+  const issue = error.issues[0];
+  const field = issue ? String(issue.path[0] ?? "") : "";
+  const message = employeeFieldMessages[field];
+  if (message) return { message, field };
+  return { message: issue ? issue.message : "Nao foi possivel validar o funcionario." };
+}
 export const serviceSchema = z.object({ branchId: z.string().uuid().optional(), name: z.string().min(2), description: z.string().optional().nullable(), price: z.coerce.number().nonnegative(), durationHours: z.coerce.number().nonnegative(), category: z.string().min(2), active: z.coerce.boolean().default(true) });
 export const transactionSchema = z.object({ branchId: z.string().uuid().optional(), type: z.enum(["receita", "despesa"]), category: z.string().min(2), description: z.string().min(2), amount: z.coerce.number().nonnegative(), dueDate: z.coerce.date(), paidAt: z.coerce.date().optional().nullable(), status: z.enum(["pago", "pendente"]), orderId: z.string().uuid().optional().nullable() });
 export const orderItemSchema = z.object({ serviceId: z.string().uuid(), quantity: z.coerce.number().int().positive(), unitPrice: z.coerce.number().nonnegative() });

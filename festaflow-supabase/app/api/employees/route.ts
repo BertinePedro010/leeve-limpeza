@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireAuth, requireModule, resolveBranchIdForCreate, resolveBranchFilter, handleAuthzError } from "@/lib/authz";
-import { employeeSchema } from "@/lib/validators";
+import { employeeSchema, employeeValidationError } from "@/lib/validators";
 import { fail, ok, serialize } from "@/lib/json";
 
 export async function GET(request: Request) {
@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     const auth = await requireAuth();
     requireModule(auth, "employees");
     const parsed = employeeSchema.safeParse(await request.json());
-    if (!parsed.success) return fail("Funcionario invalido.", 422);
+    if (!parsed.success) { const { message, field } = employeeValidationError(parsed.error); return fail(message, 422, field); }
     const branchId = resolveBranchIdForCreate(auth, parsed.data.branchId);
     const { branchId: _branchId, ...rest } = parsed.data;
     const data = await prisma.employee.create({ data: { ...rest, branchId } });
