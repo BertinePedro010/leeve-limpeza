@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useBranch } from "@/lib/branch-context";
-import { api, money, Badge, Select, Input, Stat, paymentMethodLabels } from "@/components/ui";
+import { api, ApiError, money, Badge, Select, Input, Stat, paymentMethodLabels } from "@/components/ui";
 import type { Employee, Service } from "@/components/SaasApp";
 import { ORDER_STATUS_VALUES, orderStatusLabels } from "@/lib/order-status";
 
@@ -46,6 +46,20 @@ function endpointFor(type: ReportType, employeeId: string): string {
   return "/api/reports/cancellations";
 }
 
+// Same type -> endpoint mapping as endpointFor, with "/pdf" appended - a real
+// server-generated PDF (see lib/report-pdf), never a screenshot of this
+// screen. Kept as a separate function (not endpointFor + a suffix) so the two
+// families of routes stay easy to grep independently.
+function pdfEndpointFor(type: ReportType, employeeId: string): string {
+  if (type === "employee") return `/api/reports/employees/${employeeId}/pdf`;
+  if (type === "employees") return "/api/reports/employees/pdf";
+  if (type === "services") return "/api/reports/services/pdf";
+  if (type === "appointments") return "/api/reports/appointments/pdf";
+  if (type === "os") return "/api/reports/os/pdf";
+  if (type === "clients") return "/api/reports/clients/pdf";
+  return "/api/reports/cancellations/pdf";
+}
+
 export default function ReportsView({ employees, services, isGlobalAdmin }: { employees: Employee[]; services: Service[]; isGlobalAdmin: boolean }) {
   const { branches, activeBranchId } = useBranch();
   const [type, setType] = useState<ReportType>("appointments");
@@ -62,7 +76,7 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
   const [result, setResult] = useState<unknown>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [showPrint, setShowPrint] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
 
   // The CLIENTE picker is scoped to the selected FILIAL and only relevant for
   // the "Por Cliente" report. Re-fetched whenever the branch changes; if the
@@ -85,20 +99,29 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
     return () => { cancelled = true; };
   }, [type, branchId]);
 
+  // Shared by generate() (JSON, on-screen) and downloadPdf() (PDF) so both
+  // ever send the EXACT same filters for the same on-screen selection - the
+  // PDF can never show different data than the report just generated on
+  // screen (see lib/report-loaders: the PDF route calls the identical
+  // loader function the JSON route does).
+  function buildParams(): URLSearchParams {
+    const params = new URLSearchParams();
+    if (type !== "employee") params.set("branchId", branchId);
+    params.set("period", period);
+    if (period === "personalizado") { params.set("from", from); params.set("to", to); }
+    if (employeeId && type !== "employee") params.set("employeeId", employeeId);
+    if (clientId && type === "clients") params.set("clientId", clientId);
+    if (serviceId) params.set("serviceId", serviceId);
+    if (status) params.set("status", status);
+    if (paymentMethod && paymentMethod !== "all" && type === "os") params.set("paymentMethod", paymentMethod);
+    return params;
+  }
+
   async function generate() {
     setError(""); setLoading(true); setResult(null);
     try {
       if (type === "employee" && !employeeId) throw new Error("Selecione um funcionario.");
-      const params = new URLSearchParams();
-      if (type !== "employee") params.set("branchId", branchId);
-      params.set("period", period);
-      if (period === "personalizado") { params.set("from", from); params.set("to", to); }
-      if (employeeId && type !== "employee") params.set("employeeId", employeeId);
-      if (clientId && type === "clients") params.set("clientId", clientId);
-      if (serviceId) params.set("serviceId", serviceId);
-      if (status) params.set("status", status);
-      if (paymentMethod && paymentMethod !== "all" && type === "os") params.set("paymentMethod", paymentMethod);
-      const data = await api(`${endpointFor(type, employeeId)}?${params.toString()}`);
+      const data = await api(`${endpointFor(type, employeeId)}?${buildParams().toString()}`);
       setResult(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao gerar relatorio.");
@@ -113,8 +136,49 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
     clientLabel: clientId ? clientOptions.find((c) => c.id === clientId)?.name ?? clientId : "Todos os clientes",
     employeeLabel: employeeId ? employees.find((e) => e.id === employeeId)?.name ?? employeeId : "Todos",
     serviceLabel: serviceId ? services.find((s) => s.id === serviceId)?.name ?? serviceId : "Todos",
+    paymentLabel: paymentMethodFilterOptions.find(([v]) => v === paymentMethod)?.[1] ?? "Todos",
     status,
   };
+
+  // Display-only labels for the PDF header - exactly what is already shown
+  // on screen for the current selection (same lookups as printFilters
+  // above), never used server-side for filtering. One line per filter
+  // actually relevant to this report type, mirroring which filters are
+  // even rendered in the form above.
+  function filterSummaryLines(): string[] {
+    const lines = [`Filial: ${printFilters.branchLabel}`, `Periodo: ${printFilters.periodLabel}`];
+    if (type === "clients") lines.push(`Cliente: ${printFilters.clientLabel}`);
+    if (type === "appointments" || type === "services" || type === "employees" || type === "clients") lines.push(`Funcionario: ${printFilters.employeeLabel}`);
+    if (type === "appointments" || type === "services" || type === "clients") lines.push(`Servico: ${printFilters.serviceLabel}`);
+    if (type === "appointments" || type === "os" || type === "clients") lines.push(`Status: ${printFilters.status || "Todos"}`);
+    if (type === "os") lines.push(`Pagamento: ${printFilters.paymentLabel}`);
+    return lines;
+  }
+
+  async function downloadPdf() {
+    setError(""); setPdfLoading(true);
+    try {
+      if (type === "employee" && !employeeId) throw new Error("Selecione um funcionario.");
+      const params = buildParams();
+      params.set("filterSummary", filterSummaryLines().join("\n"));
+      const res = await fetch(`${pdfEndpointFor(type, employeeId)}?${params.toString()}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new ApiError(body?.message || "Nao foi possivel gerar o PDF agora. Tente novamente.");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `relatorio-${type}.pdf`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao gerar PDF.");
+    } finally {
+      setPdfLoading(false);
+    }
+  }
 
   return <div className="space-y-6">
     <div className="rounded-2xl border bg-white p-6 shadow-sm">
@@ -132,13 +196,14 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
       </div>
       {period === "personalizado" && <div className="mt-3 grid gap-3 md:grid-cols-2"><Input type="date" label="De" value={from} set={setFrom} /><Input type="date" label="Ate" value={to} set={setTo} /></div>}
       {error && <p className="mt-3 rounded-xl bg-rose-50 p-3 text-sm font-bold text-rose-600">{error}</p>}
-      <div className="mt-4 flex gap-2"><button onClick={generate} disabled={loading} className="rounded-xl bg-indigo-600 px-4 py-2 font-black text-white disabled:opacity-60">{loading ? "Gerando..." : "Gerar Relatorio"}</button>{result != null && <button onClick={() => setShowPrint(true)} className="rounded-xl bg-slate-950 px-4 py-2 font-black text-white">Gerar PDF</button>}</div>
+      <div className="mt-4 flex gap-2">
+        <button onClick={generate} disabled={loading} className="rounded-xl bg-indigo-600 px-4 py-2 font-black text-white disabled:opacity-60">{loading ? "Gerando..." : "Gerar Relatorio"}</button>
+        {result != null && <button onClick={downloadPdf} disabled={pdfLoading} className="rounded-xl bg-slate-950 px-4 py-2 font-black text-white disabled:opacity-60">{pdfLoading ? "Gerando PDF..." : "Gerar PDF"}</button>}
+      </div>
     </div>
     {result != null && type === "clients" && <ClientsReport result={result} />}
     {result != null && type !== "clients" && <ReportSummary type={type} result={result} />}
     {result != null && type !== "clients" && <ReportTable type={type} result={result} />}
-    {showPrint && result != null && type === "clients" && <ClientsPrintView result={result} filters={printFilters} close={() => setShowPrint(false)} />}
-    {showPrint && result != null && type !== "clients" && <ReportPrintView type={type} result={result} filters={printFilters} close={() => setShowPrint(false)} />}
   </div>;
 }
 
@@ -180,8 +245,8 @@ function columnsFor(type: ReportType): string[] {
     case "appointments": return ["Data", "Horario", "Cliente", "Servico", "Funcionario", "Filial", "Status"];
     case "os": return ["Codigo", "Cliente", "Filial", "Atendimentos", "Pagamento", "Status", "Valor unit.", "Total"];
     case "cancellations": return ["OS", "Cliente", "Atendimento", "Cancelado em", "Tipo", "Motivo"];
-    // "clients" renders its own grouped layout (ClientsReport / ClientsPrintView),
-    // never the flat table - ReportTable/ReportPrintView are not used for it.
+    // "clients" renders its own grouped layout (ClientsReport), never the
+    // flat table - ReportTable is not used for it.
     case "clients": return [];
   }
 }
@@ -225,26 +290,10 @@ function fmtDate(iso?: string, withTime = false) {
   return withTime ? d.toLocaleString("pt-BR") : d.toLocaleDateString("pt-BR");
 }
 
-function ReportPrintView({ type, result, filters, close }: { type: ReportType; result: unknown; filters: { periodLabel: string; branchLabel: string; status: string }; close: () => void }) {
-  const rows = extractRows(type, result);
-  const columns = columnsFor(type);
-  const title = reportTypes.find(([t]) => t === type)?.[1] ?? "Relatorio";
-  return <div className="fixed inset-0 z-50 overflow-y-auto bg-white">
-    <div className="no-print sticky top-0 z-10 flex justify-end gap-2 border-b bg-white p-4"><button onClick={() => window.print()} className="rounded-xl bg-indigo-600 px-4 py-2 font-black text-white">Imprimir / Salvar PDF</button><button onClick={close} className="rounded-xl border px-4 py-2 font-black text-slate-600">Fechar</button></div>
-    <div className="print-page mx-auto max-w-5xl p-10">
-      <div className="flex items-center justify-between border-b pb-6"><div><h1 className="text-2xl font-black">LeeveLimpeza</h1><p className="text-sm text-slate-500">Relatorio: {title}</p></div><p className="text-xs text-slate-500">Gerado em {new Date().toLocaleString("pt-BR")}</p></div>
-      <div className="mt-4 flex flex-wrap gap-4 text-xs text-slate-500"><span>Periodo: {filters.periodLabel}</span><span>Filial: {filters.branchLabel}</span>{filters.status && <span>Status: {filters.status}</span>}</div>
-      <table className="report-table mt-6 w-full text-sm"><thead><tr>{columns.map((c) => <th key={c} className="border-b p-2 text-left text-xs uppercase text-slate-500">{c}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{renderRow(type, row)}</tr>)}</tbody></table>
-      <p className="mt-6 text-right text-xs text-slate-400">Total de registros: {rows.length}</p>
-    </div>
-  </div>;
-}
-
 // "Por Cliente" - shape returned by /api/reports/clients.
 type ClientServiceLine = { service: string; quantity: number; value: number };
 type ClientReportRow = { clientId: string; client: string; totalOrders: number; agendado: number; realizado: number; totalServices: number; totalValue: number; services: ClientServiceLine[] };
 type ClientsResult = { data?: ClientReportRow[]; totals?: { services: number; value: number; orders?: number; agendado?: number; realizado?: number } };
-type ClientsPrintFilters = { periodLabel: string; branchLabel: string; clientLabel: string; employeeLabel: string; serviceLabel: string; status: string };
 
 function ClientsReport({ result }: { result: unknown }) {
   const r = result as ClientsResult;
@@ -274,35 +323,5 @@ function ClientsReport({ result }: { result: unknown }) {
         </tbody>
       </table>
     </div>)}
-  </div>;
-}
-
-function ClientsPrintView({ result, filters, close }: { result: unknown; filters: ClientsPrintFilters; close: () => void }) {
-  const r = result as ClientsResult;
-  const clients = r.data ?? [];
-  const totals = r.totals ?? { services: 0, value: 0 };
-  return <div className="fixed inset-0 z-50 overflow-y-auto bg-white">
-    <div className="no-print sticky top-0 z-10 flex justify-end gap-2 border-b bg-white p-4"><button onClick={() => window.print()} className="rounded-xl bg-indigo-600 px-4 py-2 font-black text-white">Imprimir / Salvar PDF</button><button onClick={close} className="rounded-xl border px-4 py-2 font-black text-slate-600">Fechar</button></div>
-    <div className="print-page mx-auto max-w-5xl p-10">
-      <div className="flex items-center justify-between border-b pb-6"><div><h1 className="text-2xl font-black">LeeveLimpeza</h1><p className="text-sm text-slate-500">Relatorio: Por Cliente</p></div><p className="text-xs text-slate-500">Gerado em {new Date().toLocaleString("pt-BR")}</p></div>
-      <div className="mt-4 flex flex-wrap gap-4 text-xs text-slate-500"><span>Filial: {filters.branchLabel}</span><span>Cliente: {filters.clientLabel}</span><span>Periodo: {filters.periodLabel}</span><span>Funcionario: {filters.employeeLabel}</span><span>Servico: {filters.serviceLabel}</span><span>Status: {filters.status || "Todos"}</span></div>
-      {clients.length === 0 && <p className="mt-6 text-sm text-slate-500">Nenhum registro encontrado para os filtros selecionados.</p>}
-      {clients.map((c) => <div key={c.clientId} className="mt-6 break-inside-avoid">
-        <h2 className="text-lg font-black">CLIENTE: {c.client.toUpperCase()}</h2>
-        <p className="text-sm text-slate-600">Total de OS: {c.totalOrders} &middot; Agendado: {c.agendado} &middot; Realizado: {c.realizado}</p>
-        <p className="text-sm text-slate-600">Total de servicos: {c.totalServices} &middot; Valor total: {money(c.totalValue)}</p>
-        <table className="report-table mt-2 w-full text-sm">
-          <thead><tr><th className="border-b p-2 text-left text-xs uppercase text-slate-500">Servico</th><th className="border-b p-2 text-left text-xs uppercase text-slate-500">Quantidade</th><th className="border-b p-2 text-left text-xs uppercase text-slate-500">Valor total</th></tr></thead>
-          <tbody>
-            {c.services.map((s) => <tr key={s.service}><td className="p-2">{s.service}</td><td className="p-2">{s.quantity}</td><td className="p-2">{money(s.value)}</td></tr>)}
-            <tr className="font-black"><td className="p-2">TOTAL</td><td className="p-2">{c.totalServices}</td><td className="p-2">{money(c.totalValue)}</td></tr>
-          </tbody>
-        </table>
-      </div>)}
-      <div className="mt-8 border-t pt-4 text-right">
-        <p className="font-black">TOTAL GERAL DE SERVICOS: {totals.services}</p>
-        <p className="font-black">TOTAL GERAL EM VALOR: {money(totals.value)}</p>
-      </div>
-    </div>
   </div>;
 }
