@@ -21,7 +21,20 @@ export async function GET(request: Request) {
     const branchFilter = await resolveReportBranchFilter(auth, url.searchParams.get("branchId"));
     const { from, to } = resolvePeriod(url);
     const status = url.searchParams.get("status");
-    const paymentMethod = url.searchParams.get("paymentMethod");
+    // "all" means no restriction (every payment method, including unset) -
+    // same effect as the param being absent, never a literal lookup for a
+    // method called "all". "none" means "Nao informado": neither the enum
+    // field nor the legacy free-text field is set, mirroring the "-" label
+    // shown for these rows in ReportsView/renderRow and components/ui.tsx
+    // paymentMethodLabel.
+    const rawPaymentMethod = url.searchParams.get("paymentMethod");
+    const paymentMethod = rawPaymentMethod === "all" ? null : rawPaymentMethod;
+    const paymentMethodWhere =
+      paymentMethod === "none"
+        ? { paymentMethod: null, paymentMethodLegacy: null }
+        : paymentMethod
+          ? { paymentMethod: paymentMethod as never }
+          : {};
 
     // Neither query depends on the other's result - run in parallel instead
     // of two sequential round-trips. The transaction query only ever runs
@@ -40,7 +53,7 @@ export async function GET(request: Request) {
           branchId: branchFilter,
           createdAt: { gte: from, lte: to },
           ...(status ? { status: status as never } : {}),
-          ...(paymentMethod ? { paymentMethod: paymentMethod as never } : {}),
+          ...paymentMethodWhere,
         },
         include: {
           client: { select: { name: true } },

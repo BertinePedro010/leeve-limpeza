@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useBranch } from "@/lib/branch-context";
-import { api, money, Badge, Select, Input, Stat, paymentMethodLabels, paymentMethodOptions } from "@/components/ui";
+import { api, money, Badge, Select, Input, Stat, paymentMethodLabels } from "@/components/ui";
 import type { Employee, Service } from "@/components/SaasApp";
 import { ORDER_STATUS_VALUES, orderStatusLabels } from "@/lib/order-status";
 
@@ -20,6 +20,21 @@ const reportTypes: Array<[ReportType, string]> = [
 ];
 const periods: Array<[Period, string]> = [["hoje", "Hoje"], ["ontem", "Ontem"], ["semana", "Esta semana"], ["mes", "Este mes"], ["mes_anterior", "Mes anterior"], ["personalizado", "Personalizado"]];
 const statuses = [["", "Todos"], ...ORDER_STATUS_VALUES.map((s) => [s, orderStatusLabels[s]])];
+// Dedicated to the Relatorios filter (not shared with the OS form's
+// paymentMethodOptions in components/ui.tsx): "all" is a distinct sentinel
+// from "" so it can mean "no restriction" without colliding with "none"
+// (Nao informado), which must filter for orders with neither paymentMethod
+// nor the legacy free-text field set. "all" is never sent to the API or
+// written to the database - the request simply omits paymentMethod.
+const paymentMethodFilterOptions: Array<[string, string]> = [
+  ["all", "Todos"],
+  ["none", "Nao informado"],
+  ["pix", "PIX"],
+  ["credit_card", "Cartao de credito"],
+  ["debit_card", "Cartao de debito"],
+  ["cash", "Dinheiro"],
+  ["boleto", "Boleto"],
+];
 
 function endpointFor(type: ReportType, employeeId: string): string {
   if (type === "employee") return `/api/reports/employees/${employeeId}`;
@@ -43,7 +58,7 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
   const [employeeId, setEmployeeId] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [status, setStatus] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("all");
   const [result, setResult] = useState<unknown>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -82,7 +97,7 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
       if (clientId && type === "clients") params.set("clientId", clientId);
       if (serviceId) params.set("serviceId", serviceId);
       if (status) params.set("status", status);
-      if (paymentMethod && type === "os") params.set("paymentMethod", paymentMethod);
+      if (paymentMethod && paymentMethod !== "all" && type === "os") params.set("paymentMethod", paymentMethod);
       const data = await api(`${endpointFor(type, employeeId)}?${params.toString()}`);
       setResult(data);
     } catch (err) {
@@ -113,7 +128,7 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
         {(type === "appointments" || type === "services" || type === "employees" || type === "clients") && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Funcionario<Select value={employeeId} set={setEmployeeId} options={[["", "Todos"], ...employees.map((e) => [e.id, e.name])]} /></label>}
         {(type === "appointments" || type === "services" || type === "clients") && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Servico<Select value={serviceId} set={setServiceId} options={[["", "Todos"], ...services.map((s) => [s.id, s.name])]} /></label>}
         {(type === "appointments" || type === "os" || type === "clients") && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Status<Select value={status} set={setStatus} options={statuses} /></label>}
-        {type === "os" && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Pagamento<Select value={paymentMethod} set={setPaymentMethod} options={paymentMethodOptions} /></label>}
+        {type === "os" && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Pagamento<Select value={paymentMethod} set={setPaymentMethod} options={paymentMethodFilterOptions} /></label>}
       </div>
       {period === "personalizado" && <div className="mt-3 grid gap-3 md:grid-cols-2"><Input type="date" label="De" value={from} set={setFrom} /><Input type="date" label="Ate" value={to} set={setTo} /></div>}
       {error && <p className="mt-3 rounded-xl bg-rose-50 p-3 text-sm font-bold text-rose-600">{error}</p>}
