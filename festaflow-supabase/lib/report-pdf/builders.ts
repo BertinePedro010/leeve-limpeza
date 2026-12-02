@@ -10,7 +10,7 @@ import { reportStatusLabel as statusLabel, reportPaymentLabel as paymentLabel } 
 import type { EmployeesReport } from "@/lib/report-loaders/employees";
 import type { EmployeeReport } from "@/lib/report-loaders/employee";
 import type { ServicesReport } from "@/lib/report-loaders/services";
-import type { AppointmentsReport } from "@/lib/report-loaders/appointments";
+import type { AppointmentsReport, AppointmentOrderGroup } from "@/lib/report-loaders/appointments";
 import type { OsReport } from "@/lib/report-loaders/os";
 import type { CancellationsReport } from "@/lib/report-loaders/cancellations";
 import type { ClientsReport } from "@/lib/report-loaders/clients";
@@ -21,6 +21,7 @@ import {
   drawSummaryLines,
   layoutColumns,
   drawTable,
+  drawAppointmentGroups,
   finalizeReportPdf,
   money,
   dateOnlyLabel,
@@ -28,6 +29,7 @@ import {
   cellText,
   type ReportPdfMeta,
   type ColumnSpec,
+  type AppointmentPdfGroup,
 } from "@/lib/report-pdf/engine";
 
 export async function buildEmployeesReportPdf(report: EmployeesReport, meta: ReportPdfMeta): Promise<Buffer> {
@@ -99,29 +101,81 @@ export async function buildServicesReportPdf(report: ServicesReport, meta: Repor
   return done;
 }
 
+// "Status" on the principal/aggregated row is order.status (same rule as
+// buildOsReportPdf) - it only reads "Realizado" once EVERY occurrence of
+// that OS is done (see app/api/appointments/[id]/complete/route.ts), so a
+// recurring OS with mixed occurrence statuses within the period still
+// shows the OS's own (not-yet-"realizado") status, with the in-period
+// progress appended for clarity - e.g. "Agendado (1/3 realiz.)". Never
+// shown when every in-period occurrence already agrees with order.status
+// (nothing mixed to clarify).
+function appointmentPrincipalStatusLabel(group: AppointmentOrderGroup): string {
+  const base = statusLabel(group.orderStatus);
+  const mixed = group.isRecurring && group.realizadoCount > 0 && group.realizadoCount < group.count;
+  return mixed ? `${base} (${group.realizadoCount}/${group.count} realiz.)` : base;
+}
+
 export async function buildAppointmentsReportPdf(report: AppointmentsReport, meta: ReportPdfMeta): Promise<Buffer> {
   const { doc, done } = createReportDoc(true);
   drawReportHeader(doc, meta);
-  drawSummaryLines(doc, [`Total de registros: ${report.data.length}`]);
+  drawSummaryLines(doc, [
+    `Total de OS: ${report.summary.totalOrders}`,
+    `Total de atendimentos: ${report.summary.totalAppointments}`,
+    `Faturamento realizado no periodo: ${money(report.summary.realizadoValue)}`,
+    `Faturamento previsto no periodo: ${money(report.summary.previstoValue)}`,
+  ]);
   const cols = layoutColumns(doc, [
-    { label: "Data", weight: 1 },
-    { label: "Horario", weight: 1.3 },
+    { label: "Codigo", weight: 1 },
+    { label: "Data", weight: 0.9 },
     { label: "Cliente", weight: 1.8 },
-    { label: "Servico", weight: 1.8 },
-    { label: "Funcionario", weight: 1.6 },
     { label: "Filial", weight: 1.2 },
-    { label: "Status", weight: 1.1 },
+    { label: "Atend.", weight: 0.8, align: "right" },
+    { label: "Pagamento", weight: 1.3 },
+    { label: "Status", weight: 1.3 },
+    { label: "Valor unit.", weight: 1.1, align: "right" },
+    { label: "Total", weight: 1.1, align: "right" },
   ]);
-  const rows = report.data.map((a) => [
-    dateOnlyLabel(a.date),
-    `${a.startTime} - ${a.endTime}`,
-    cellText(a.order?.client?.name),
-    cellText(a.order?.items?.[0]?.service?.name),
-    a.employee?.name || "Equipe da OS",
-    cellText(a.branch?.name),
-    statusLabel(a.status),
-  ]);
-  drawTable(doc, cols, rows);
+  // One group per OS: the principal row aggregates every occurrence this
+  // OS has WITHIN THE FILTERED PERIOD (Atend./Total never include
+  // occurrences outside the period, and never double-count - "Total" is
+  // the sum of the exact same per-occurrence values the sub-lines show).
+  // Sub-lines only exist when isRecurring - a non-recurring, manually
+  // multi-dated OS (see lib/report-loaders/appointments.ts) still
+  // aggregates into one principal row, just without occurrence sub-lines.
+  const groups: AppointmentPdfGroup[] = report.groups.map((g) => ({
+    principal: [
+      cellText(g.orderCode),
+      dateOnlyLabel(g.rows[0].date),
+      cellText(g.clientName),
+      cellText(g.branchName),
+      String(g.count),
+      paymentLabel(g),
+      appointmentPrincipalStatusLabel(g),
+      money(g.unitValue),
+      money(g.totalValue),
+    ],
+    subRows: g.isRecurring
+      ? g.rows.map((r) => [
+          // "-" not "↳": pdfkit's standard 14 fonts only have WinAnsi
+          // encoding, which has no arrow glyphs - U+21B3 rendered as a
+          // broken "!3"-looking glyph when actually tested against a real
+          // PDF reader. "-" plus the smaller/gray sub-row styling already
+          // signals "indented under the principal row" without needing a
+          // special character outside WinAnsi's range.
+          `- ${g.orderCode} • ${r.occurrenceIndex}/${r.occurrenceTotal}`,
+          dateOnlyLabel(r.date),
+          "",
+          "",
+          "",
+          "",
+          statusLabel(r.status),
+          "",
+          money(r.value),
+        ])
+      : [],
+    continuationLabel: `${g.orderCode} (cont.)`,
+  }));
+  drawAppointmentGroups(doc, cols, groups);
   finalizeReportPdf(doc, `LeeveLimpeza - ${meta.title}`);
   return done;
 }

@@ -318,16 +318,18 @@ test.describe("Corrigir data/horario de um atendimento (PUT /api/appointments/:i
     const before = await getOrder(ctx, fx.order.id);
     const apptId = before.appointments[0].id;
 
+    // /api/reports/appointments returns { rows, groups, summary } (one row
+    // per occurrence, grouped by order) - not the old bare { data } shape.
     const oldPeriodBefore = await ctx.get(`/api/reports/appointments?period=personalizado&from=${ymd(oldDate)}&to=${ymd(oldDate)}`).then((r) => r.json());
-    expect(oldPeriodBefore.data.some((a: { id: string }) => a.id === apptId)).toBe(true);
+    expect(oldPeriodBefore.rows.some((a: { id: string }) => a.id === apptId)).toBe(true);
 
     await ctx.put(`/api/appointments/${apptId}`, { data: { date: ymd(newDate) } });
 
     const oldPeriodAfter = await ctx.get(`/api/reports/appointments?period=personalizado&from=${ymd(oldDate)}&to=${ymd(oldDate)}`).then((r) => r.json());
-    expect(oldPeriodAfter.data.some((a: { id: string }) => a.id === apptId)).toBe(false); // gone from the old period
+    expect(oldPeriodAfter.rows.some((a: { id: string }) => a.id === apptId)).toBe(false); // gone from the old period
 
     const newPeriodAfter = await ctx.get(`/api/reports/appointments?period=personalizado&from=${ymd(newDate)}&to=${ymd(newDate)}`).then((r) => r.json());
-    const matches = newPeriodAfter.data.filter((a: { id: string }) => a.id === apptId);
+    const matches = newPeriodAfter.rows.filter((a: { id: string }) => a.id === apptId);
     expect(matches).toHaveLength(1); // present exactly once in the new period, never duplicated
 
     await ctx.dispose();

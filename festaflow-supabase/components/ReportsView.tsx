@@ -133,11 +133,15 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
     if (type !== "employee") params.set("branchId", branchId);
     params.set("period", period);
     if (period === "personalizado") { params.set("from", from); params.set("to", to); }
-    if (employeeId && type !== "employee") params.set("employeeId", employeeId);
+    // "appointments" dropped its Funcionario filter (the column it drove -
+    // "Equipe da OS" for every row - was never useful, see
+    // lib/report-loaders/appointments.ts) in favor of Pagamento, which the
+    // OS-level paymentMethod field actually supports.
+    if (employeeId && type !== "employee" && type !== "appointments") params.set("employeeId", employeeId);
     if (clientId && type === "clients") params.set("clientId", clientId);
     if (serviceId) params.set("serviceId", serviceId);
     if (status) params.set("status", status);
-    if (paymentMethod && paymentMethod !== "all" && type === "os") params.set("paymentMethod", paymentMethod);
+    if (paymentMethod && paymentMethod !== "all" && (type === "os" || type === "appointments")) params.set("paymentMethod", paymentMethod);
     return params;
   }
 
@@ -172,10 +176,10 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
   function filterSummaryLines(): string[] {
     const lines = [`Filial: ${printFilters.branchLabel}`, `Periodo: ${printFilters.periodLabel}`];
     if (type === "clients") lines.push(`Cliente: ${printFilters.clientLabel}`);
-    if (type === "appointments" || type === "services" || type === "employees" || type === "clients") lines.push(`Funcionario: ${printFilters.employeeLabel}`);
+    if (type === "services" || type === "employees" || type === "clients") lines.push(`Funcionario: ${printFilters.employeeLabel}`);
     if (type === "appointments" || type === "services" || type === "clients") lines.push(`Servico: ${printFilters.serviceLabel}`);
     if (type === "appointments" || type === "os" || type === "clients") lines.push(`Status: ${printFilters.status || "Todos"}`);
-    if (type === "os") lines.push(`Pagamento: ${printFilters.paymentLabel}`);
+    if (type === "os" || type === "appointments") lines.push(`Pagamento: ${printFilters.paymentLabel}`);
     return lines;
   }
 
@@ -222,10 +226,10 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
         {type === "clients" && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Cliente<Select value={clientId} set={setClientId} options={[["", "Todos os clientes"], ...clientOptions.map((c) => [c.id, c.name])]} /></label>}
         <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Tipo<Select value={type} set={(v) => setType(v as ReportType)} options={reportTypes} /></label>
         <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Periodo<Select value={period} set={(v) => setPeriod(v as Period)} options={periods} /></label>
-        {(type === "appointments" || type === "services" || type === "employees" || type === "clients") && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Funcionario<Select value={employeeId} set={setEmployeeId} options={[["", "Todos"], ...employees.map((e) => [e.id, e.name])]} /></label>}
+        {(type === "services" || type === "employees" || type === "clients") && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Funcionario<Select value={employeeId} set={setEmployeeId} options={[["", "Todos"], ...employees.map((e) => [e.id, e.name])]} /></label>}
         {(type === "appointments" || type === "services" || type === "clients") && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Servico<Select value={serviceId} set={setServiceId} options={[["", "Todos"], ...services.map((s) => [s.id, s.name])]} /></label>}
         {(type === "appointments" || type === "os" || type === "clients") && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Status<Select value={status} set={setStatus} options={statuses} /></label>}
-        {type === "os" && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Pagamento<Select value={paymentMethod} set={setPaymentMethod} options={paymentMethodFilterOptions} /></label>}
+        {(type === "os" || type === "appointments") && <label className="grid gap-1 text-xs font-black uppercase text-slate-500">Pagamento<Select value={paymentMethod} set={setPaymentMethod} options={paymentMethodFilterOptions} /></label>}
       </div>
       {period === "personalizado" && <div className="mt-3 grid gap-3 md:grid-cols-2"><Input type="date" label="De" value={from} set={setFrom} /><Input type="date" label="Ate" value={to} set={setTo} /></div>}
       {error && <p className="mt-3 rounded-xl bg-rose-50 p-3 text-sm font-bold text-rose-600">{error}</p>}
@@ -256,6 +260,16 @@ function ReportSummary({ type, result }: { type: ReportType; result: unknown }) 
     if (!r.summary) return null;
     return <div className="grid gap-4 md:grid-cols-4"><Stat label="Atendimentos" value={r.summary.total} /><Stat label="Realizados" value={r.summary.realizado} tone="emerald" /><Stat label="Cancelados" value={r.summary.cancelado} tone="rose" /><Stat label={`Valor (${r.summary.orderCount} OS)`} value={money(r.summary.totalValue)} tone="amber" /></div>;
   }
+  if (type === "appointments") {
+    // Realizado/previsto are summed by each OCCURRENCE's own status, never
+    // by the OS's status (a recurring OS only reads "realizado" once every
+    // occurrence is done - see lib/report-loaders/appointments.ts), so a
+    // recurring OS with 1 of 3 occurrences done already counts that 1
+    // toward "realizado" here.
+    const r = result as { summary?: { totalOrders: number; totalAppointments: number; realizadoValue: number; previstoValue: number } };
+    if (!r.summary) return null;
+    return <div className="grid gap-4 md:grid-cols-4"><Stat label="Total de OS" value={r.summary.totalOrders} /><Stat label="Total de atendimentos" value={r.summary.totalAppointments} /><Stat label="Faturamento realizado" value={money(r.summary.realizadoValue)} tone="emerald" /><Stat label="Faturamento previsto" value={money(r.summary.previstoValue)} tone="amber" /></div>;
+  }
   return null;
 }
 
@@ -267,8 +281,9 @@ function ReportTable({ type, result }: { type: ReportType; result: unknown }) {
 }
 
 function extractRows(type: ReportType, result: unknown): Record<string, unknown>[] {
-  const r = result as { data?: unknown[]; appointments?: unknown[] };
+  const r = result as { data?: unknown[]; appointments?: unknown[]; rows?: unknown[] };
   if (type === "employee") return (r.appointments as Record<string, unknown>[]) ?? [];
+  if (type === "appointments") return (r.rows as Record<string, unknown>[]) ?? [];
   return (r.data as Record<string, unknown>[]) ?? [];
 }
 
@@ -277,7 +292,7 @@ function columnsFor(type: ReportType): string[] {
     case "employees": return ["Nome", "Filial", "Cargo", "Total", "Realizado", "Cancelado", "Agendado"];
     case "employee": return ["Data", "Horario", "Cliente", "OS", "Status"];
     case "services": return ["Servico", "OS", "Cliente", "Filial"];
-    case "appointments": return ["Data", "Horario", "Cliente", "Servico", "Funcionario", "Filial", "Status"];
+    case "appointments": return ["Codigo OS", "Data", "Cliente", "Servico", "Pagamento", "Status", "Valor", "Recorrente", "Ocorrencia"];
     case "os": return ["Codigo", "Cliente", "Filial", "Atendimentos", "Pagamento", "Status", "Valor unit.", "Total"];
     case "cancellations": return ["OS", "Cliente", "Atendimento", "Cancelado em", "Tipo", "Motivo"];
     // "clients" renders its own grouped layout (ClientsReport), never the
@@ -300,10 +315,17 @@ function renderRow(type: ReportType, row: Record<string, unknown>) {
       return <>{cell(service?.name)}{cell(order?.code)}{cell(order?.client?.name)}{cell(order?.branch?.name)}</>;
     }
     case "appointments": {
-      const order = row.order as { client?: { name?: string }; items?: Array<{ service?: { name?: string } }> } | undefined;
-      const employee = row.employee as { name?: string } | undefined;
-      const branch = row.branch as { name?: string } | undefined;
-      return <>{cell(fmtDate(row.date as string))}{cell(`${row.startTime} - ${row.endTime}`)}{cell(order?.client?.name)}{cell(order?.items?.[0]?.service?.name)}{cell(employee?.name || "Equipe da OS")}{cell(branch?.name)}<td className="p-3"><Badge status={String(row.status)} /></td></>;
+      // Flat shape from lib/report-loaders/appointments.ts: one row per
+      // occurrence, already carrying its own orderCode/paymentMethod/value/
+      // isRecurring/occurrenceIndex - no nested order/employee/branch to
+      // drill into here (see renderRow("os") for the per-OS aggregated
+      // shape, a different report).
+      const paymentMethod = row.paymentMethod as string | null;
+      const paymentMethodLegacy = row.paymentMethodLegacy as string | null;
+      const paymentLabel = paymentMethod ? (paymentMethodLabels[paymentMethod] || paymentMethod) : paymentMethodLegacy ? `${paymentMethodLegacy} (legado)` : "-";
+      const isRecurring = Boolean(row.isRecurring);
+      const occurrence = isRecurring ? `${row.occurrenceIndex}/${row.occurrenceTotal}` : "";
+      return <>{cell(row.orderCode)}{cell(fmtDate(row.date as string))}{cell(row.clientName)}{cell(row.serviceName)}{cell(paymentLabel)}<td className="p-3"><Badge status={String(row.status)} /></td>{cell(money(row.value as number))}{cell(isRecurring ? "Sim" : "Nao")}{cell(occurrence)}</>;
     }
     case "os": {
       const paymentMethod = row.paymentMethod as string | null;

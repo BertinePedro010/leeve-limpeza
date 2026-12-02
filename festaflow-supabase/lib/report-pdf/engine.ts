@@ -168,6 +168,89 @@ export function drawTable(doc: PDFKit.PDFDocument, cols: LaidOutColumn[], rows: 
   doc.moveDown(0.4);
 }
 
+const SUB_ROW_FONT_SIZE = 8;
+const SUB_ROW_COLOR = "#475569";
+const CONTINUATION_COLOR = "#94a3b8";
+
+function measureRowHeightAt(doc: PDFKit.PDFDocument, cols: LaidOutColumn[], values: string[], fontSize: number): number {
+  doc.font("Helvetica").fontSize(fontSize);
+  let maxHeight = 0;
+  cols.forEach((col, i) => {
+    const h = doc.heightOfString(values[i] ?? "-", { width: col.width });
+    if (h > maxHeight) maxHeight = h;
+  });
+  return Math.max(maxHeight, MIN_ROW_HEIGHT) + ROW_PADDING;
+}
+
+function drawRowAt(doc: PDFKit.PDFDocument, cols: LaidOutColumn[], values: string[], rowHeight: number, fontSize: number, color: string): void {
+  const y = doc.y;
+  doc.font("Helvetica").fontSize(fontSize).fillColor(color);
+  cols.forEach((col, i) => {
+    doc.text(values[i] ?? "-", col.x, y, { width: col.width, align: col.align ?? "left" });
+  });
+  doc.fillColor("#000");
+  doc.y = y + rowHeight;
+}
+
+/** One order's aggregated row, plus its recurrence occurrence sub-lines (empty when not recurring - see lib/report-loaders/appointments.ts). */
+export interface AppointmentPdfGroup {
+  principal: string[];
+  subRows: string[][];
+  /** Printed at the top of a continuation page if this group's sub-lines have to split across a page break - e.g. "OS-2026-0589 (cont.)". */
+  continuationLabel: string;
+}
+
+/**
+ * Appointments-report-specific table renderer: unlike drawTable (one flat
+ * row per entry), this keeps a recurring OS's principal row together with
+ * its occurrence sub-lines as one visual block - never starting a group's
+ * sub-lines on a page the principal row didn't also fit on, and relabeling
+ * "OS-XXXX (cont.)" if a long occurrence list still has to split across a
+ * page anyway. Only lib/report-pdf/builders.ts buildAppointmentsReportPdf
+ * calls this - every other report type keeps using drawTable unchanged.
+ */
+export function drawAppointmentGroups(doc: PDFKit.PDFDocument, cols: LaidOutColumn[], groups: AppointmentPdfGroup[]): void {
+  if (groups.length === 0) {
+    doc.font("Helvetica").fontSize(10).fillColor("#888").text("Nenhum registro encontrado para os filtros selecionados.", { width: contentBounds(doc).width });
+    doc.fillColor("#000");
+    doc.moveDown(0.5);
+    return;
+  }
+  drawTableHeader(doc, cols);
+  for (const group of groups) {
+    const principalHeight = measureRowHeightAt(doc, cols, group.principal, ROW_FONT_SIZE);
+    const subHeights = group.subRows.map((values) => measureRowHeightAt(doc, cols, values, SUB_ROW_FONT_SIZE));
+    const blockHeight = principalHeight + subHeights.reduce((sum, h) => sum + h, 0);
+    const bottom = doc.page.height - doc.page.margins.bottom;
+    // A rough ceiling for "would this whole block fit on a FRESH page" -
+    // doesn't need to be exact: if the estimate is slightly off, the
+    // per-row pageBreakIfNeeded calls below still catch it, just one row
+    // later than ideal. Only used to decide whether forcing an early page
+    // break is worth it at all (a block bigger than a full page must split
+    // regardless, so forcing a break for it would just waste a page).
+    const pageUsable = bottom - (doc.page.margins.top + MIN_ROW_HEIGHT * 2);
+    if (doc.y + blockHeight > bottom && blockHeight <= pageUsable) {
+      doc.addPage();
+      drawTableHeader(doc, cols);
+    }
+
+    if (pageBreakIfNeeded(doc, principalHeight)) drawTableHeader(doc, cols);
+    drawRowAt(doc, cols, group.principal, principalHeight, ROW_FONT_SIZE, "#000");
+
+    group.subRows.forEach((values, i) => {
+      const h = subHeights[i];
+      if (pageBreakIfNeeded(doc, h)) {
+        drawTableHeader(doc, cols);
+        const contValues = [group.continuationLabel, ...Array(cols.length - 1).fill("")];
+        const contHeight = measureRowHeightAt(doc, cols, contValues, SUB_ROW_FONT_SIZE);
+        drawRowAt(doc, cols, contValues, contHeight, SUB_ROW_FONT_SIZE, CONTINUATION_COLOR);
+      }
+      drawRowAt(doc, cols, values, h, SUB_ROW_FONT_SIZE, SUB_ROW_COLOR);
+    });
+  }
+  doc.moveDown(0.4);
+}
+
 /** Stamps "Pagina X de N" + a running header on every page, then ends the stream. Must be the very last call before awaiting `done`. */
 export function finalizeReportPdf(doc: PDFKit.PDFDocument, runningHeader: string): void {
   const { left, width } = contentBounds(doc);

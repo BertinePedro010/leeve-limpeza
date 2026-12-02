@@ -306,7 +306,10 @@ test.describe("SECURITY-AUDIT F3 - relatorios nao vazam OS excluida (soft-delete
     const res = await ctx.get(`/api/reports/appointments?period=personalizado&from=${appointmentDateStr}&to=${appointmentDateStr}`);
     expect(res.status()).toBe(200);
     const body = await res.json();
-    expect(body.data.some((row: { order: { code: string } }) => row.order.code === orderCode)).toBe(false);
+    // Flat shape, one row per occurrence (see lib/report-loaders/
+    // appointments.ts) - orderCode lives directly on the row, not nested
+    // under row.order.
+    expect(body.rows.some((row: { orderCode: string }) => row.orderCode === orderCode)).toBe(false);
     await ctx.dispose();
   });
 

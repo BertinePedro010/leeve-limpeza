@@ -105,28 +105,44 @@ export function servicesToExport(report: ServicesReport): ExportDef {
   };
 }
 
+// One row per occurrence (Appointment), never per OS - a recurring OS's 3
+// occurrences are 3 rows here, each with its own "Ocorrencia" position
+// (computed within the filtered period only - see lib/report-loaders/
+// appointments.ts). "OS principal" is deliberately NOT a separate column:
+// in this schema a recurring OS has no distinct child-OS code, so it would
+// always equal "Codigo OS" - redundant.
 export function appointmentsToExport(report: AppointmentsReport): ExportDef {
   return {
     title: "Atendimentos",
     recordTag: "Atendimento",
-    summary: [{ label: "Total de registros", value: report.data.length, type: "number" }],
+    summary: [
+      { label: "Total de OS", value: report.summary.totalOrders, type: "number" },
+      { label: "Total de atendimentos", value: report.summary.totalAppointments, type: "number" },
+      { label: "Faturamento realizado no periodo", value: report.summary.realizadoValue, type: "money" },
+      { label: "Faturamento previsto no periodo", value: report.summary.previstoValue, type: "money" },
+      { label: "Faturamento total do periodo", value: report.summary.totalValue, type: "money" },
+    ],
     columns: [
+      { key: "codigoOS", header: "Codigo OS", type: "text", width: 16 },
       { key: "data", header: "Data", type: "date", width: 12 },
-      { key: "horario", header: "Horario", type: "text", width: 16 },
       { key: "cliente", header: "Cliente", type: "text", width: 26 },
       { key: "servico", header: "Servico", type: "text", width: 26 },
-      { key: "funcionario", header: "Funcionario", type: "text", width: 22 },
-      { key: "filial", header: "Filial", type: "text", width: 18 },
+      { key: "pagamento", header: "Pagamento", type: "text", width: 16 },
       { key: "status", header: "Status", type: "text", width: 14 },
+      { key: "valor", header: "Valor", type: "money", width: 14 },
+      { key: "recorrente", header: "Recorrente", type: "text", width: 12 },
+      { key: "ocorrencia", header: "Ocorrencia", type: "text", width: 12 },
     ],
-    rows: report.data.map((a) => ({
-      data: a.date,
-      horario: `${a.startTime} - ${a.endTime}`,
-      cliente: a.order?.client?.name ?? null,
-      servico: a.order?.items?.[0]?.service?.name ?? null,
-      funcionario: a.employee?.name || "Equipe da OS",
-      filial: a.branch?.name ?? null,
-      status: reportStatusLabel(a.status),
+    rows: report.rows.map((r) => ({
+      codigoOS: r.orderCode,
+      data: r.date,
+      cliente: r.clientName,
+      servico: r.serviceName,
+      pagamento: reportPaymentLabel(r),
+      status: reportStatusLabel(r.status),
+      valor: r.value,
+      recorrente: r.isRecurring ? "Sim" : "Nao",
+      ocorrencia: r.isRecurring ? `${r.occurrenceIndex}/${r.occurrenceTotal}` : null,
     })),
   };
 }
