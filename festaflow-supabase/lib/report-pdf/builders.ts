@@ -6,7 +6,7 @@
 // here reproduces exactly what ReportsView's renderRow shows on screen
 // (components/ReportsView.tsx), so the PDF and the on-screen table never
 // read differently for the same data.
-import { displayStatusLabels } from "@/lib/order-status";
+import { reportStatusLabel as statusLabel, reportPaymentLabel as paymentLabel } from "@/lib/report-labels";
 import type { EmployeesReport } from "@/lib/report-loaders/employees";
 import type { EmployeeReport } from "@/lib/report-loaders/employee";
 import type { ServicesReport } from "@/lib/report-loaders/services";
@@ -29,18 +29,6 @@ import {
   type ReportPdfMeta,
   type ColumnSpec,
 } from "@/lib/report-pdf/engine";
-
-const paymentMethodLabels: Record<string, string> = { pix: "PIX", credit_card: "Cartao de credito", debit_card: "Cartao de debito", cash: "Dinheiro", boleto: "Boleto" };
-
-function statusLabel(status: string): string {
-  return displayStatusLabels[status as keyof typeof displayStatusLabels] ?? status;
-}
-
-function paymentLabel(row: { paymentMethod?: string | null; paymentMethodLegacy?: string | null }): string {
-  if (row.paymentMethod) return paymentMethodLabels[row.paymentMethod] || row.paymentMethod;
-  if (row.paymentMethodLegacy) return `${row.paymentMethodLegacy} (legado)`;
-  return "-";
-}
 
 export async function buildEmployeesReportPdf(report: EmployeesReport, meta: ReportPdfMeta): Promise<Buffer> {
   const { doc, done } = createReportDoc(true);

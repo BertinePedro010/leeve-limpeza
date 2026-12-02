@@ -60,6 +60,30 @@ function pdfEndpointFor(type: ReportType, employeeId: string): string {
   return "/api/reports/cancellations/pdf";
 }
 
+type ExportFormat = "pdf" | "xlsx" | "xml";
+
+function exportEndpointFor(format: ExportFormat, type: ReportType, employeeId: string): string {
+  if (format === "pdf") return pdfEndpointFor(type, employeeId);
+  if (type === "employee") return `/api/reports/employees/${employeeId}/${format}`;
+  if (type === "employees") return `/api/reports/employees/${format}`;
+  if (type === "services") return `/api/reports/services/${format}`;
+  if (type === "appointments") return `/api/reports/appointments/${format}`;
+  if (type === "os") return `/api/reports/os/${format}`;
+  if (type === "clients") return `/api/reports/clients/${format}`;
+  return `/api/reports/cancellations/${format}`;
+}
+
+// Strips accents/spaces for a filesystem-friendly filename fragment, e.g.
+// "Mes anterior" -> "mes-anterior".
+function slugify(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-+|-+$)/g, "") || "todos";
+}
+
 export default function ReportsView({ employees, services, isGlobalAdmin }: { employees: Employee[]; services: Service[]; isGlobalAdmin: boolean }) {
   const { branches, activeBranchId } = useBranch();
   const [type, setType] = useState<ReportType>("appointments");
@@ -76,7 +100,7 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
   const [result, setResult] = useState<unknown>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [pdfLoading, setPdfLoading] = useState(false);
+  const [exportLoading, setExportLoading] = useState<ExportFormat | null>(null);
 
   // The CLIENTE picker is scoped to the selected FILIAL and only relevant for
   // the "Por Cliente" report. Re-fetched whenever the branch changes; if the
@@ -155,28 +179,37 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
     return lines;
   }
 
-  async function downloadPdf() {
-    setError(""); setPdfLoading(true);
+  const exportLabels: Record<ExportFormat, string> = { pdf: "PDF", xlsx: "Excel", xml: "XML" };
+
+  // Shared by the PDF/Excel/XML buttons below - same params + same
+  // filterSummary as downloadPdf used before this was generalized, just
+  // parameterized by format/endpoint/extension. A click is a no-op while
+  // that SAME format is already generating (its own button is disabled),
+  // but the three formats can generate independently/concurrently since
+  // each is a separate request with no shared mutable state besides the
+  // (last-write-wins) error banner.
+  async function downloadExport(format: ExportFormat) {
+    setError(""); setExportLoading(format);
     try {
       if (type === "employee" && !employeeId) throw new Error("Selecione um funcionario.");
       const params = buildParams();
       params.set("filterSummary", filterSummaryLines().join("\n"));
-      const res = await fetch(`${pdfEndpointFor(type, employeeId)}?${params.toString()}`);
+      const res = await fetch(`${exportEndpointFor(format, type, employeeId)}?${params.toString()}`);
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        throw new ApiError(body?.message || "Nao foi possivel gerar o PDF agora. Tente novamente.");
+        throw new ApiError(body?.message || `Nao foi possivel gerar o ${exportLabels[format]} agora. Tente novamente.`);
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `relatorio-${type}.pdf`;
+      a.download = `relatorio-${type}-${slugify(printFilters.branchLabel)}-${slugify(printFilters.periodLabel)}.${format}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao gerar PDF.");
+      setError(err instanceof Error ? err.message : `Erro ao gerar ${exportLabels[format]}.`);
     } finally {
-      setPdfLoading(false);
+      setExportLoading(null);
     }
   }
 
@@ -196,9 +229,11 @@ export default function ReportsView({ employees, services, isGlobalAdmin }: { em
       </div>
       {period === "personalizado" && <div className="mt-3 grid gap-3 md:grid-cols-2"><Input type="date" label="De" value={from} set={setFrom} /><Input type="date" label="Ate" value={to} set={setTo} /></div>}
       {error && <p className="mt-3 rounded-xl bg-rose-50 p-3 text-sm font-bold text-rose-600">{error}</p>}
-      <div className="mt-4 flex gap-2">
+      <div className="mt-4 flex flex-wrap gap-2">
         <button onClick={generate} disabled={loading} className="rounded-xl bg-indigo-600 px-4 py-2 font-black text-white disabled:opacity-60">{loading ? "Gerando..." : "Gerar Relatorio"}</button>
-        {result != null && <button onClick={downloadPdf} disabled={pdfLoading} className="rounded-xl bg-slate-950 px-4 py-2 font-black text-white disabled:opacity-60">{pdfLoading ? "Gerando PDF..." : "Gerar PDF"}</button>}
+        {result != null && <button onClick={() => downloadExport("pdf")} disabled={exportLoading === "pdf"} className="rounded-xl bg-slate-950 px-4 py-2 font-black text-white disabled:opacity-60">{exportLoading === "pdf" ? "Gerando PDF..." : "Gerar PDF"}</button>}
+        {result != null && <button onClick={() => downloadExport("xlsx")} disabled={exportLoading === "xlsx"} className="rounded-xl border border-emerald-600 bg-white px-4 py-2 font-black text-emerald-700 disabled:opacity-60">{exportLoading === "xlsx" ? "Gerando Excel..." : "Excel"}</button>}
+        {result != null && <button onClick={() => downloadExport("xml")} disabled={exportLoading === "xml"} className="rounded-xl border border-slate-400 bg-white px-4 py-2 font-black text-slate-700 disabled:opacity-60">{exportLoading === "xml" ? "Gerando XML..." : "XML"}</button>}
       </div>
     </div>
     {result != null && type === "clients" && <ClientsReport result={result} />}

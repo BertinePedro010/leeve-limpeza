@@ -34,11 +34,10 @@ export interface ReportPdfMeta {
   filterLines: string[];
 }
 
-/** The frontend sends the exact same filter labels it shows on screen (ReportsView's printFilters) as one newline-joined `filterSummary` param - display-only, never used for the actual query, so the PDF header text always matches what the user selected without a second set of label-lookup queries. */
-export function filterLinesFromUrl(url: URL): string[] {
-  const raw = url.searchParams.get("filterSummary");
-  return raw ? raw.split("\n").filter(Boolean) : [];
-}
+// Re-exported for existing PDF route imports (`@/lib/report-pdf/engine`) -
+// the actual implementation now lives in lib/report-filters.ts, shared
+// with the Excel/XML export routes too.
+export { filterLinesFromUrl } from "@/lib/report-filters";
 
 /** Creates the document and wires up buffering immediately - callers draw into `doc`, then await `done` after finalizeReportPdf(). */
 export function createReportDoc(landscape: boolean): { doc: PDFKit.PDFDocument; done: Promise<Buffer> } {
