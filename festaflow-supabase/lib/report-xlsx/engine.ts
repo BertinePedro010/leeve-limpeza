@@ -41,7 +41,7 @@ function addBrandHeader(ws: ExcelJS.Worksheet, meta: XlsxMeta, lastCol: number):
   let row = 1;
   ws.mergeCells(row, 1, row, lastCol);
   const brand = ws.getCell(row, 1);
-  brand.value = "LeeveLimpeza";
+  brand.value = "LEVVE Limpeza";
   brand.font = { ...BRAND_FONT, bold: true, size: 16 };
   row++;
 
@@ -145,10 +145,14 @@ function buildDadosSheet(wb: ExcelJS.Workbook, meta: XlsxMeta, columns: ExportCo
 
   // Freeze everything up to and including the header row, and let the user
   // filter/sort every column - exactly the two interactions a real
-  // business spreadsheet needs, neither available in the PDF.
+  // business spreadsheet needs, neither available in the PDF. The filter
+  // range must extend through the LAST DATA ROW (not just the header row)
+  // for Excel to build a real `_xlnm._FilterDatabase` over the data - a
+  // header-only range shows the dropdown arrows but doesn't reliably filter
+  // the rows beneath it.
   ws.views = [{ state: "frozen", ySplit: headerRowIndex }];
   if (rows.length > 0) {
-    ws.autoFilter = { from: { row: headerRowIndex, column: 1 }, to: { row: headerRowIndex, column: columns.length } };
+    ws.autoFilter = { from: { row: headerRowIndex, column: 1 }, to: { row: headerRowIndex + rows.length, column: columns.length } };
   }
 }
 
@@ -156,8 +160,11 @@ export async function buildReportWorkbook(def: ExportDef, meta: XlsxMeta): Promi
   const wb = new ExcelJS.Workbook();
   wb.creator = "LeeveLimpeza";
   wb.created = new Date();
-  buildResumoSheet(wb, meta, def.summary);
+  // "Dados" first so it's the sheet that's active/visible when the file
+  // opens (ExcelJS/Excel default to the first-added sheet) - "Resumo" is
+  // a reference the user flips to, not the first thing they need to see.
   buildDadosSheet(wb, meta, def.columns, def.rows);
+  buildResumoSheet(wb, meta, def.summary);
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return Buffer.from(arrayBuffer);
 }

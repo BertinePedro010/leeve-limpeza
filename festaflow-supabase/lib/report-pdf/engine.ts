@@ -59,7 +59,7 @@ export function contentBounds(doc: PDFKit.PDFDocument): { left: number; right: n
 
 export function drawReportHeader(doc: PDFKit.PDFDocument, meta: ReportPdfMeta): void {
   const { left, width } = contentBounds(doc);
-  doc.font("Helvetica-Bold").fontSize(18).fillColor("#000").text("LeeveLimpeza", left, doc.y, { width });
+  doc.font("Helvetica-Bold").fontSize(18).fillColor("#000").text("LEVVE Limpeza", left, doc.y, { width });
   doc.font("Helvetica").fontSize(10).fillColor("#555").text(`Relatorio: ${meta.title}`, { width });
   doc.font("Helvetica").fontSize(8).fillColor("#888").text(`Gerado em ${new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`, { width });
   doc.fillColor("#000");
@@ -171,15 +171,22 @@ export function drawTable(doc: PDFKit.PDFDocument, cols: LaidOutColumn[], rows: 
 const SUB_ROW_FONT_SIZE = 8;
 const SUB_ROW_COLOR = "#475569";
 const CONTINUATION_COLOR = "#94a3b8";
+// Deliberately smaller than MIN_ROW_HEIGHT/ROW_PADDING (16/6, used by the
+// principal rows) - sub-rows carry a single short token ("» 2/8"), so they
+// don't need the same minimum height a full-width wrapped cell does. Using
+// the principal row's sizing here was the "sub-rows have too much space"
+// complaint.
+const SUB_ROW_MIN_HEIGHT = 10;
+const SUB_ROW_PADDING = 3;
 
-function measureRowHeightAt(doc: PDFKit.PDFDocument, cols: LaidOutColumn[], values: string[], fontSize: number): number {
+function measureRowHeightAt(doc: PDFKit.PDFDocument, cols: LaidOutColumn[], values: string[], fontSize: number, minHeight: number = MIN_ROW_HEIGHT, padding: number = ROW_PADDING): number {
   doc.font("Helvetica").fontSize(fontSize);
   let maxHeight = 0;
   cols.forEach((col, i) => {
     const h = doc.heightOfString(values[i] ?? "-", { width: col.width });
     if (h > maxHeight) maxHeight = h;
   });
-  return Math.max(maxHeight, MIN_ROW_HEIGHT) + ROW_PADDING;
+  return Math.max(maxHeight, minHeight) + padding;
 }
 
 function drawRowAt(doc: PDFKit.PDFDocument, cols: LaidOutColumn[], values: string[], rowHeight: number, fontSize: number, color: string): void {
@@ -219,17 +226,30 @@ export function drawAppointmentGroups(doc: PDFKit.PDFDocument, cols: LaidOutColu
   drawTableHeader(doc, cols);
   for (const group of groups) {
     const principalHeight = measureRowHeightAt(doc, cols, group.principal, ROW_FONT_SIZE);
-    const subHeights = group.subRows.map((values) => measureRowHeightAt(doc, cols, values, SUB_ROW_FONT_SIZE));
-    const blockHeight = principalHeight + subHeights.reduce((sum, h) => sum + h, 0);
+    const subHeights = group.subRows.map((values) => measureRowHeightAt(doc, cols, values, SUB_ROW_FONT_SIZE, SUB_ROW_MIN_HEIGHT, SUB_ROW_PADDING));
     const bottom = doc.page.height - doc.page.margins.bottom;
-    // A rough ceiling for "would this whole block fit on a FRESH page" -
-    // doesn't need to be exact: if the estimate is slightly off, the
-    // per-row pageBreakIfNeeded calls below still catch it, just one row
-    // later than ideal. Only used to decide whether forcing an early page
-    // break is worth it at all (a block bigger than a full page must split
-    // regardless, so forcing a break for it would just waste a page).
-    const pageUsable = bottom - (doc.page.margins.top + MIN_ROW_HEIGHT * 2);
-    if (doc.y + blockHeight > bottom && blockHeight <= pageUsable) {
+
+    // Only force the WHOLE group onto a fresh page when fewer than 3 of its
+    // own lines (principal + sub-rows, in order) would fit in whatever
+    // space is left on the current page - never just because the full
+    // group doesn't fit. That old all-or-nothing rule is what produced the
+    // "OS jumps to the next page and leaves half the current one blank"
+    // complaint: a 10-line recurring OS would get shoved to a fresh page
+    // even when 9 of its lines already fit where it was. Groups with fewer
+    // than 3 lines total (most non-recurring OS) use their own full count
+    // as the threshold instead - no point demanding "3 lines fit" from a
+    // 1-line group.
+    const heights = [principalHeight, ...subHeights];
+    const available = bottom - doc.y;
+    let cumulative = 0;
+    let fitCount = 0;
+    for (const h of heights) {
+      if (cumulative + h > available) break;
+      cumulative += h;
+      fitCount++;
+    }
+    const threshold = Math.min(3, heights.length);
+    if (fitCount < threshold) {
       doc.addPage();
       drawTableHeader(doc, cols);
     }
@@ -242,7 +262,7 @@ export function drawAppointmentGroups(doc: PDFKit.PDFDocument, cols: LaidOutColu
       if (pageBreakIfNeeded(doc, h)) {
         drawTableHeader(doc, cols);
         const contValues = [group.continuationLabel, ...Array(cols.length - 1).fill("")];
-        const contHeight = measureRowHeightAt(doc, cols, contValues, SUB_ROW_FONT_SIZE);
+        const contHeight = measureRowHeightAt(doc, cols, contValues, SUB_ROW_FONT_SIZE, SUB_ROW_MIN_HEIGHT, SUB_ROW_PADDING);
         drawRowAt(doc, cols, contValues, contHeight, SUB_ROW_FONT_SIZE, CONTINUATION_COLOR);
       }
       drawRowAt(doc, cols, values, h, SUB_ROW_FONT_SIZE, SUB_ROW_COLOR);

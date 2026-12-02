@@ -47,7 +47,7 @@ export async function buildEmployeesReportPdf(report: EmployeesReport, meta: Rep
   ]);
   const rows = report.data.map((e) => [e.name, e.branch, e.role, String(e.totalAppointments), String(e.realizado), String(e.cancelado), String(e.agendado)]);
   drawTable(doc, cols, rows);
-  finalizeReportPdf(doc, `LeeveLimpeza - ${meta.title}`);
+  finalizeReportPdf(doc, `LEVVE Limpeza - ${meta.title}`);
   return done;
 }
 
@@ -76,7 +76,7 @@ export async function buildEmployeeReportPdf(report: EmployeeReport, meta: Repor
     statusLabel(a.status),
   ]);
   drawTable(doc, cols, rows);
-  finalizeReportPdf(doc, `LeeveLimpeza - ${meta.title}`);
+  finalizeReportPdf(doc, `LEVVE Limpeza - ${meta.title}`);
   return done;
 }
 
@@ -97,7 +97,7 @@ export async function buildServicesReportPdf(report: ServicesReport, meta: Repor
     cellText(item.order?.branch?.name),
   ]);
   drawTable(doc, cols, rows);
-  finalizeReportPdf(doc, `LeeveLimpeza - ${meta.title}`);
+  finalizeReportPdf(doc, `LEVVE Limpeza - ${meta.title}`);
   return done;
 }
 
@@ -156,13 +156,13 @@ export async function buildAppointmentsReportPdf(report: AppointmentsReport, met
     ],
     subRows: g.isRecurring
       ? g.rows.map((r) => [
-          // "-" not "↳": pdfkit's standard 14 fonts only have WinAnsi
-          // encoding, which has no arrow glyphs - U+21B3 rendered as a
-          // broken "!3"-looking glyph when actually tested against a real
-          // PDF reader. "-" plus the smaller/gray sub-row styling already
-          // signals "indented under the principal row" without needing a
-          // special character outside WinAnsi's range.
-          `- ${g.orderCode} • ${r.occurrenceIndex}/${r.occurrenceTotal}`,
+          // Just "» 1/8" - the OS code is never repeated here, it's
+          // already on the principal row right above. "»" (U+00BB), not
+          // "↳" (U+21B3): pdfkit's standard 14 fonts only have WinAnsi
+          // encoding, which has no arrow glyphs - "↳" rendered as a broken
+          // "!3"-looking glyph when actually tested against a real PDF
+          // reader, while "»" is a normal WinAnsi/cp1252 character.
+          `» ${r.occurrenceIndex}/${r.occurrenceTotal}`,
           dateOnlyLabel(r.date),
           "",
           "",
@@ -176,7 +176,7 @@ export async function buildAppointmentsReportPdf(report: AppointmentsReport, met
     continuationLabel: `${g.orderCode} (cont.)`,
   }));
   drawAppointmentGroups(doc, cols, groups);
-  finalizeReportPdf(doc, `LeeveLimpeza - ${meta.title}`);
+  finalizeReportPdf(doc, `LEVVE Limpeza - ${meta.title}`);
   return done;
 }
 
@@ -207,7 +207,7 @@ export async function buildOsReportPdf(report: OsReport, meta: ReportPdfMeta): P
     money(o.total as number | null),
   ]);
   drawTable(doc, cols, rows);
-  finalizeReportPdf(doc, `LeeveLimpeza - ${meta.title}`);
+  finalizeReportPdf(doc, `LEVVE Limpeza - ${meta.title}`);
   return done;
 }
 
@@ -232,7 +232,7 @@ export async function buildCancellationsReportPdf(report: CancellationsReport, m
     cellText(c.reason),
   ]);
   drawTable(doc, cols, rows);
-  finalizeReportPdf(doc, `LeeveLimpeza - ${meta.title}`);
+  finalizeReportPdf(doc, `LEVVE Limpeza - ${meta.title}`);
   return done;
 }
 
@@ -283,6 +283,6 @@ export async function buildClientsReportPdf(report: ClientsReport, meta: ReportP
     const serviceRows = client.services.map((s) => [s.service, String(s.quantity), money(s.value)]);
     drawTable(doc, cols, serviceRows);
   }
-  finalizeReportPdf(doc, `LeeveLimpeza - ${meta.title}`);
+  finalizeReportPdf(doc, `LEVVE Limpeza - ${meta.title}`);
   return done;
 }
