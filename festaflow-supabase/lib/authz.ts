@@ -101,7 +101,11 @@ async function resolveAuth(): Promise<AuthContext> {
     include: { branches: { select: { branchId: true } } },
   });
   if (!profile || profile.deletedAt) {
-    throw new AuthzError("Perfil nao encontrado ou inativo.", 403);
+    // Stable code so the login flow (LoginClient.tsx, via GET /api/me right
+    // after signInWithPassword) can tell "this account was deactivated" apart
+    // from any other 403/500, the same way SYSTEM_ACCESS_BLOCKED already
+    // lets it recognize the installation-wide lock.
+    throw new AuthzError("Perfil nao encontrado ou inativo.", 403, "PROFILE_INACTIVE");
   }
   return {
     userId: user.id,
